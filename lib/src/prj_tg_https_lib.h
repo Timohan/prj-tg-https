@@ -51,6 +51,8 @@ public:
         PrjTgHttpsLibState_FailedToCreateSSL,
         PrjTgHttpsLibState_FailedToSSLConnect,
         PrjTgHttpsLibState_FailedToSendSSLRequest,
+        // receivedData is the response header if server answered with HTTP error status (>= 400), for example
+        // "HTTP/1.1 429 Too Many Requests" with "Retry-After" header (see getHeaderField()), otherwise empty
         PrjTgHttpsLibState_FailedErrorOnDownloading,
         // 3xx response (not followed): receivedData is the full response,
         // the new address is in its "Location" header, see getHeaderField()

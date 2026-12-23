@@ -1,5 +1,6 @@
 #include "prj_tg_https_lib_private.h"
 #include "../prj_https_log.h"
+#include <algorithm>
 #include <sys/socket.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -516,7 +517,8 @@ PrjTgHttpsLib::PrjTgHttpsLibState PrjTgHttpsLibPrivate::completedState(int statu
 /**
  * downloads the response
  *
- * @param resultData received data (empty on failure)
+ * @param resultData received data, on failure empty, except response header of HTTP error status (>= 400), so that caller can
+ * read status code and header fields, for example "Retry-After" of 429
  * @param sslUsable set to false after a fatal SSL error
  * @return Completed, Redirected or FailedErrorOnDownloading
  */
@@ -548,6 +550,15 @@ PrjTgHttpsLib::PrjTgHttpsLibState PrjTgHttpsLibPrivate::downloadResponse(SSL *ss
             return PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_FailedErrorOnDownloading;
         }
         if (receivedData.getStatusCode() >= 400) {
+            // HTTP error: header is read whole (body is not read), and given to caller with the failure
+            if (info.headerSize == __UINT64_MAX__ && result != ReadConnectionClosed && result != ReadError) {
+                idleCount = result == ReadWouldBlock ? idleCount + 1 : 0;
+                if (idleCount <= MAX_IDLE_COUNT) {
+                    continue;
+                }
+            }
+            const size_t headerSize = info.headerSize == __UINT64_MAX__ ? receivedData.getDataSize() : static_cast<size_t>(info.headerSize);
+            resultData.assign(receivedData.getData(), std::min(headerSize, static_cast<size_t>(receivedData.getDataSize())));
             return PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_FailedErrorOnDownloading;
         }
 
@@ -617,8 +628,10 @@ bool PrjTgHttpsLibPrivate::receivePackage(SSL *ssl, uint32_t id, const std::func
         resultData.clear();
         state = PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_FailedErrorOnDownloading;
     }
+    // FailedErrorOnDownloading keeps response header of HTTP error status (see downloadResponse()), it is empty otherwise
     if (state != PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_Completed
-        && state != PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_Redirected) {
+        && state != PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_Redirected
+        && state != PrjTgHttpsLib::PrjTgHttpsLibState::PrjTgHttpsLibState_FailedErrorOnDownloading) {
         resultData.clear();
     }
     // called outside of try, exceptions thrown by the callback are not caught here
